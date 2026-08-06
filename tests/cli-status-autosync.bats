@@ -134,6 +134,14 @@ _wait_for_marker() {
 @test "segment-autosync: default dispatch survives a CLI path containing a space" {
   # The default autosync command is the CLI itself ($0 sync). An install path
   # with a space used to word-split inside bash -c and exit 127 silently.
+  # Give sync authoritative default-branch deletion evidence; the hardened
+  # tombstone path deliberately fails open for an unborn or dirty branch.
+  mkdir -p src
+  touch src/foo.py
+  git add src/foo.py
+  git commit -qm 'add autosync tombstone target'
+  git rm -q src/foo.py
+  git commit -qm 'remove autosync tombstone target'
   unset FOUND_ISSUES_AUTOSYNC_CMD
   mkdir -p "$TMP/spaced dir"
   cp "$FI_BIN" "$TMP/spaced dir/found-issues"

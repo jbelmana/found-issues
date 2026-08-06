@@ -1,0 +1,6 @@
+# Generated release-coherence manifest. Paths are repository-relative.
+22bf481209a517cd350ead897d982bfd05bd995e9f5b6f348b0d82664ba6551f  bin/found-issues
+da14a746779943604ec1902af91fde40807eddaba96ca429873684b7b5c40cf2  lib/canonicalize.sh
+83dfa50184cc1472293fd2e2da40100ef299dde4add6c8b0b551ae822bcd5be1  lib/parse-entries.sh
+dac667b98af382a054fa6c574689ba663a5dc69fe1f7c377b8cb7d3570d4eef9  lib/detect-mode.sh
+5bf1bb008338365e6b1c7163d0f5e41003402636b925ad9395e941d05e99af59  lib/runtime-safety.sh

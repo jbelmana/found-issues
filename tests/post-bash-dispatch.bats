@@ -10,6 +10,7 @@
 # merge/close/reopen route keeps full coverage under the new dispatcher.
 
 load 'helpers'
+load 'runtime-helpers'
 
 HOOK="$TEST_REPO_ROOT/hooks/post-bash-dispatch.sh"
 
@@ -311,13 +312,15 @@ run_hook_raw() { # $1=raw json
 
 @test "post-pr-state: default dispatch survives a CLI path containing a space" {
   marker="$TMP/sync-marker"
-  mkdir -p "$TMP/spaced dir"
-  cat > "$TMP/spaced dir/fi-mock" <<MOCK
+  runtime="$TMP/spaced dir/runtime"
+  fi_stage_runtime_libs "$runtime"
+  cat > "$runtime/bin/found-issues" <<MOCK
 #!/usr/bin/env bash
 [[ "\$1" == "sync" ]] && touch "$marker"
 MOCK
-  chmod +x "$TMP/spaced dir/fi-mock"
-  export FOUND_ISSUES_BIN="$TMP/spaced dir/fi-mock"
+  chmod +x "$runtime/bin/found-issues"
+  fi_write_runtime_manifest "$runtime"
+  export FOUND_ISSUES_BIN="$runtime/bin/found-issues"
   run run_hook 'gh pr merge 12 --squash' ''
   [ "$status" -eq 0 ]
   for i in 1 2 3 4 5; do [ -f "$marker" ] && break; sleep 1; done

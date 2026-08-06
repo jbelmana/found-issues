@@ -23,6 +23,12 @@ teardown() {
 }
 
 @test "sync: tombstone closes entry when file is missing" {
+  mkdir -p src
+  printf 'removed\n' > src/missing.py
+  git add src/missing.py
+  git commit -q -m 'add missing-path fixture'
+  git rm -q src/missing.py
+  git commit -q -m 'remove missing-path fixture'
   fi_run log "src/missing.py:1 — bug in nonexistent file"
   fi_run sync
   [ "$status" -eq 0 ]
@@ -34,6 +40,8 @@ teardown() {
 @test "sync: tombstone closes entry when line is past file end" {
   mkdir -p src
   printf 'line1\n' > src/short.py  # 1 line file
+  git add src/short.py
+  git commit -q -m 'add short-file fixture'
   fi_run log "src/short.py:99 — line 99 doesn't exist"
   fi_run sync
   grep -q '\[fixed\].*closure: tombstone' docs/found-issues.md
@@ -67,6 +75,12 @@ teardown() {
 }
 
 @test "sync: appends (fixed: <date>) on closure" {
+  mkdir -p src
+  printf 'removed\n' > src/missing.py
+  git add src/missing.py
+  git commit -q -m 'add closure-date fixture'
+  git rm -q src/missing.py
+  git commit -q -m 'remove closure-date fixture'
   fi_run log "src/missing.py:1 — bug"
   fi_run sync
   grep -qE '\(fixed: [0-9]{4}-[0-9]{2}-[0-9]{2}\)' docs/found-issues.md
@@ -225,6 +239,8 @@ EOF
 @test "sync: line-past-end tombstone still fires on file without trailing newline" {
   mkdir -p src
   printf 'line1\nline2' > src/nonewline2.py  # 2 lines, no trailing \n
+  git add src/nonewline2.py
+  git commit -q -m 'add no-newline fixture'
   fi_run log "src/nonewline2.py:3 — cites a line past EOF"
   fi_run sync
   [ "$status" -eq 0 ]
@@ -287,6 +303,12 @@ EOF
 }
 
 @test "sync: spaced path that is genuinely missing still tombstones" {
+  mkdir -p "docs/handoff"
+  printf 'removed\n' > "docs/handoff/absent report file.md"
+  git add "docs/handoff/absent report file.md"
+  git commit -q -m 'add spaced missing fixture'
+  git rm -q "docs/handoff/absent report file.md"
+  git commit -q -m 'remove spaced missing fixture'
   fi_run log "docs/handoff/absent report file.md:3 — cites a file that does not exist"
   fi_run sync
   [ "$status" -eq 0 ]

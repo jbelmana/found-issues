@@ -49,17 +49,28 @@ cmd="$(get_field '.tool_input.command')"
 
 # --- shared resolution (same chain as the retired hooks) ---
 __fi_hook_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
-FI_BIN="${FOUND_ISSUES_BIN:-found-issues}"
-if ! command -v "$FI_BIN" >/dev/null 2>&1; then
-  if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" && -x "$CLAUDE_PLUGIN_ROOT/bin/found-issues" ]]; then
-    FI_BIN="$CLAUDE_PLUGIN_ROOT/bin/found-issues"
-  elif [[ -x "$__fi_hook_dir/../bin/found-issues" ]]; then
-    FI_BIN="$__fi_hook_dir/../bin/found-issues"
-  else
-    exit 0
-  fi
+__fi_runtime_lib="$__fi_hook_dir/../lib/runtime-safety.sh"
+[[ -f "$__fi_runtime_lib" ]] || exit 0
+# shellcheck source=../lib/runtime-safety.sh
+source "$__fi_runtime_lib"
+__fi_colocated_bin="$__fi_hook_dir/../bin/found-issues"
+__fi_plugin_bin=""
+if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then
+  __fi_plugin_bin="$CLAUDE_PLUGIN_ROOT/bin/found-issues"
 fi
-lib_dir="${FOUND_ISSUES_LIB_DIR:-$__fi_hook_dir/../lib}"
+FI_BIN=""
+if [[ -n "${FOUND_ISSUES_BIN:-}" ]]; then
+  fi_resolve_runtime_candidates FI_BIN "$FOUND_ISSUES_BIN" \
+    "$__fi_plugin_bin" "$__fi_colocated_bin" || exit 0
+else
+  fi_resolve_runtime_candidates FI_BIN \
+    "$__fi_plugin_bin" "$__fi_colocated_bin" found-issues || exit 0
+fi
+fi_runtime_is_integrity_attested "$FI_BIN" || exit 0
+lib_dir="$FI_RUNTIME_ATTESTED_LIB_DIR"
+FOUND_ISSUES_LIB_DIR="$lib_dir"
+CLAUDE_PLUGIN_ROOT=""
+export FOUND_ISSUES_LIB_DIR CLAUDE_PLUGIN_ROOT
 [[ -f "$lib_dir/harness.sh" ]] && source "$lib_dir/harness.sh"
 
 # Fail-open: harness.sh may be missing (broken install, stripped plugin dir).

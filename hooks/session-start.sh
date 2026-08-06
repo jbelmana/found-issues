@@ -193,21 +193,36 @@ fi
 
 # Locate the CLI binary.
 __fi_colocated_bin="${FI_BIN_DIR:-$__fi_hook_dir/../bin}/found-issues"
-FI_BIN="${FOUND_ISSUES_BIN:-found-issues}"
-if ! command -v "$FI_BIN" >/dev/null 2>&1; then
-  # Try the common install locations, then the co-located binary (covers
-  # direct checkout runs and CI environments where found-issues isn't installed).
-  if [[ -x "$HOME/.local/bin/found-issues" ]]; then
-    FI_BIN="$HOME/.local/bin/found-issues"
-  elif [[ -x "$HOME/.found-issues/cli/found-issues" ]]; then
-    FI_BIN="$HOME/.found-issues/cli/found-issues"
-  elif [[ -x "$__fi_colocated_bin" ]]; then
-    FI_BIN="$__fi_colocated_bin"
-  else
-    # CLI not found — fail silently (hook should never break a session)
-    fi_flush_codex_exit
-  fi
+__fi_runtime_lib="$__fi_hook_dir/../lib/runtime-safety.sh"
+if [[ ! -f "$__fi_runtime_lib" ]]; then
+  fi_flush_codex_exit
 fi
+# shellcheck source=../lib/runtime-safety.sh
+source "$__fi_runtime_lib"
+
+FI_BIN=""
+if [[ -n "${FOUND_ISSUES_BIN:-}" ]]; then
+  fi_resolve_runtime_candidates FI_BIN "$FOUND_ISSUES_BIN" \
+    "$__fi_colocated_bin" "$HOME/.local/bin/found-issues" \
+    "$HOME/.found-issues/cli/found-issues" || fi_flush_codex_exit
+else
+  # A hook and its co-located binary are one versioned unit. Prefer that
+  # runtime over a stale PATH install, while retaining true PATH-only installs.
+  fi_resolve_runtime_candidates FI_BIN "$__fi_colocated_bin" \
+    "$HOME/.local/bin/found-issues" "$HOME/.found-issues/cli/found-issues" \
+    found-issues || fi_flush_codex_exit
+fi
+
+# Attest before sourcing any runtime library or invoking the CLI. Pin both
+# override variables so the verified binary cannot switch to unverified libs.
+if ! fi_runtime_is_integrity_attested "$FI_BIN"; then
+  printf 'found-issues: SessionStart sync skipped; runtime integrity check failed (%s): %s\n' \
+    "${FI_RUNTIME_INTEGRITY_ERROR:-unknown error}" "$FI_BIN" >&2
+  fi_flush_codex_exit
+fi
+FOUND_ISSUES_LIB_DIR="$FI_RUNTIME_ATTESTED_LIB_DIR"
+CLAUDE_PLUGIN_ROOT=""
+export FOUND_ISSUES_LIB_DIR CLAUDE_PLUGIN_ROOT
 
 # --- broken custom-target marker migration (auto-trigger) ---
 # Detect broken marker blocks in custom statusline targets and auto-migrate
@@ -302,10 +317,7 @@ if [[ "${FOUND_ISSUES_AUTO_MIGRATE:-on}" != "off" ]]; then
           if [[ "$__fi_needs_migrate" == "1" ]]; then
             # Use the already-resolved co-located binary path (set near the top
             # of this file via BASH_SOURCE; avoids dirname "$0" fragility in CI).
-            __fi_migrate_bin="$__fi_colocated_bin"
-            if [[ ! -x "$__fi_migrate_bin" ]]; then
-              __fi_migrate_bin="$FI_BIN"
-            fi
+            __fi_migrate_bin="$FI_BIN"
             if "$__fi_migrate_bin" install-statusline --target "$__fi_target" --apply >/dev/null 2>&1; then
               printf 'found-issues: auto-migrated broken statusline shim (v1.4.x POSIX-only or v1.5.x --cwd-less) in %s (timestamped backup written; opt-out: FOUND_ISSUES_AUTO_MIGRATE=off)\n' "$__fi_target"
             else
@@ -323,9 +335,9 @@ fi
 # Read input (cwd, session_id) — we mostly care about the cwd context
 input="$(cat 2>/dev/null || echo '{}')"
 
-# Locate this hook's lib via the CLI binary's directory
-cli_dir="$(dirname "$(readlink -f "$FI_BIN" 2>/dev/null || echo "$FI_BIN")")"
-lib_dir="${FOUND_ISSUES_LIB_DIR:-$cli_dir/../lib}"
+# Locate this hook's lib via the attested CLI installation.
+cli_dir="$(dirname "$FI_BIN")"
+lib_dir="$FI_RUNTIME_ATTESTED_LIB_DIR"
 
 if [[ -f "$lib_dir/parse-entries.sh" ]]; then
   # shellcheck source=../lib/parse-entries.sh
@@ -343,7 +355,7 @@ if [[ -z "$issues_file" || ! -f "$issues_file" ]]; then
   fi_flush_codex_exit
 fi
 
-# Run sync silently (catches up on PR merges, tombstone closures)
+# Runtime and library root were attested and pinned before any library source.
 "$FI_BIN" sync >/dev/null 2>&1 || true
 
 # Re-read [open] entries after sync

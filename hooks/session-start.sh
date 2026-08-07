@@ -17,22 +17,49 @@ set -euo pipefail
 # running us. Unknown/undetected environments default to "claude" (today's
 # behavior), matching fi_detect_harness's own fallback.
 __fi_hook_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
-harness=claude
-if [[ -f "$__fi_hook_dir/../lib/harness.sh" ]]; then
-  # shellcheck source=../lib/harness.sh disable=SC1091
-  source "$__fi_hook_dir/../lib/harness.sh"
-  harness="$(fi_detect_harness)"
+__fi_colocated_bin="${FI_BIN_DIR:-$__fi_hook_dir/../bin}/found-issues"
+__fi_runtime_lib="$__fi_hook_dir/../lib/runtime-safety.sh"
+[[ -f "$__fi_runtime_lib" ]] || exit 0
+# shellcheck source=../lib/runtime-safety.sh
+source "$__fi_runtime_lib"
+
+if [[ -n "${FOUND_ISSUES_BIN:-}" ]]; then
+  fi_attest_and_pin_runtime FI_BIN "$FOUND_ISSUES_BIN" \
+    "$__fi_colocated_bin" "$HOME/.local/bin/found-issues" \
+    "$HOME/.found-issues/cli/found-issues" || __fi_runtime_failed=1
+else
+  fi_attest_and_pin_runtime FI_BIN "$__fi_colocated_bin" \
+    "$HOME/.local/bin/found-issues" "$HOME/.found-issues/cli/found-issues" \
+    found-issues || __fi_runtime_failed=1
 fi
+if [[ "${__fi_runtime_failed:-0}" == "1" ]]; then
+  if [[ -n "${FI_RUNTIME_INTEGRITY_ERROR:-}" ]]; then
+    printf 'found-issues: SessionStart skipped; runtime integrity check failed (%s): %s\n' \
+      "$FI_RUNTIME_INTEGRITY_ERROR" "${FOUND_ISSUES_BIN:-$__fi_colocated_bin}" >&2
+  fi
+  exit 0
+fi
+
+FOUND_ISSUES_LIB_DIR="$FI_RUNTIME_ATTESTED_LIB_DIR"
+CLAUDE_PLUGIN_ROOT=""
+export FOUND_ISSUES_LIB_DIR CLAUDE_PLUGIN_ROOT
+
+# Attestation requires this dependency before any hook behavior can run.
+# shellcheck source=../lib/harness.sh disable=SC1091
+source "$FOUND_ISSUES_LIB_DIR/harness.sh"
+harness="$(fi_detect_harness)"
 
 # Shared Claude→Codex text rewrites — used below to strip Claude-only slash
 # syntax (/found-issues:<name> -> $fi-<name>, etc.) from the rules body before
 # injecting it into Codex context. Same rules gen-codex-skills.sh applies,
 # sourced from one place so they can't drift. Sourced defensively: session-start
 # must fail open (fall back to the raw body) if the helper is missing.
-if [[ -f "$__fi_hook_dir/../lib/codex-rewrite.sh" ]]; then
+if [[ -f "$FOUND_ISSUES_LIB_DIR/codex-rewrite.sh" ]]; then
   # shellcheck source=../lib/codex-rewrite.sh disable=SC1091
-  source "$__fi_hook_dir/../lib/codex-rewrite.sh"
+  source "$FOUND_ISSUES_LIB_DIR/codex-rewrite.sh"
 fi
+# shellcheck source=../lib/statusline-migration.sh
+source "$FOUND_ISSUES_LIB_DIR/statusline-migration.sh"
 
 # Codex has no auto-loaded-skill mechanism: the rules ship here instead.
 # (On Claude Code the skills/rules skill injects them — emitting here too
@@ -191,152 +218,12 @@ EOF
 fi
 fi
 
-# Locate the CLI binary.
-__fi_colocated_bin="${FI_BIN_DIR:-$__fi_hook_dir/../bin}/found-issues"
-__fi_runtime_lib="$__fi_hook_dir/../lib/runtime-safety.sh"
-if [[ ! -f "$__fi_runtime_lib" ]]; then
-  fi_flush_codex_exit
-fi
-# shellcheck source=../lib/runtime-safety.sh
-source "$__fi_runtime_lib"
-
-FI_BIN=""
-if [[ -n "${FOUND_ISSUES_BIN:-}" ]]; then
-  fi_resolve_runtime_candidates FI_BIN "$FOUND_ISSUES_BIN" \
-    "$__fi_colocated_bin" "$HOME/.local/bin/found-issues" \
-    "$HOME/.found-issues/cli/found-issues" || fi_flush_codex_exit
-else
-  # A hook and its co-located binary are one versioned unit. Prefer that
-  # runtime over a stale PATH install, while retaining true PATH-only installs.
-  fi_resolve_runtime_candidates FI_BIN "$__fi_colocated_bin" \
-    "$HOME/.local/bin/found-issues" "$HOME/.found-issues/cli/found-issues" \
-    found-issues || fi_flush_codex_exit
-fi
-
-# Attest before sourcing any runtime library or invoking the CLI. Pin both
-# override variables so the verified binary cannot switch to unverified libs.
-if ! fi_runtime_is_integrity_attested "$FI_BIN"; then
-  printf 'found-issues: SessionStart sync skipped; runtime integrity check failed (%s): %s\n' \
-    "${FI_RUNTIME_INTEGRITY_ERROR:-unknown error}" "$FI_BIN" >&2
-  fi_flush_codex_exit
-fi
-FOUND_ISSUES_LIB_DIR="$FI_RUNTIME_ATTESTED_LIB_DIR"
-CLAUDE_PLUGIN_ROOT=""
-export FOUND_ISSUES_LIB_DIR CLAUDE_PLUGIN_ROOT
-
-# --- broken custom-target marker migration (auto-trigger) ---
-# Detect broken marker blocks in custom statusline targets and auto-migrate
-# them in place. Two generations of breakage:
-#   v1.4.0/v1.4.1 — POSIX-only Node/Python blocks (process.env.HOME /
-#                   environ.get('HOME') without the v1.5.0 rewrites)
-#   v1.5.0–v1.5.5 — --cwd-less blocks in ANY language: an inherited
-#                   CLAUDE_PROJECT_DIR overrides the block's cd in the CLI's
-#                   search-root priority → empty/wrong-repo segment
-# Mirrors the v1.0.0 bash migration pattern. Opt-out: FOUND_ISSUES_AUTO_MIGRATE=off.
-#
-# The canonical bash statusline (~/.claude/statusline.sh) is intentionally
-# excluded: it is owned by the daily self-heal nudge above + plain
-# `install-statusline`, and running the --target path on it would double up
-# the two mechanisms.
-#
-# Claude-only: targets ~/.claude/settings.json's statusLine.command, a
-# Claude Code-specific concept with no Codex equivalent.
-if [[ "$harness" == "claude" ]]; then
-if [[ "${FOUND_ISSUES_AUTO_MIGRATE:-on}" != "off" ]]; then
-  __fi_settings="$HOME/.claude/settings.json"
-  if [[ -f "$__fi_settings" ]] && command -v jq >/dev/null 2>&1; then
-    __fi_cmd="$(jq -r '.statusLine.command // ""' "$__fi_settings" 2>/dev/null || true)"
-    if [[ -n "$__fi_cmd" ]]; then
-      # Last whitespace-separated token is the file path.
-      __fi_target="$(printf '%s' "$__fi_cmd" | LC_ALL=C awk '{print $NF}' | sed "s|\${HOME}|$HOME|g; s|^~|$HOME|")"
-      case "$__fi_target" in
-        *.js|*.mjs|*.cjs) __fi_lang=node ;;
-        *.py)             __fi_lang=python ;;
-        *.sh|*.bash)      __fi_lang=bash ;;
-        *)                __fi_lang="" ;;
-      esac
-      # Canonical file → nudge path owns it (see comment above).
-      if [[ "$__fi_target" == "$HOME/.claude/statusline.sh" ]]; then
-        __fi_lang=""
-      fi
-      if [[ -n "$__fi_lang" && -f "$__fi_target" ]]; then
-        if [[ -L "$__fi_target" ]]; then
-          printf 'found-issues: skipping statusline shim migration — %s is a symlink; rerun install-statusline manually after dotfile sync.\n' "$__fi_target"
-        else
-          __fi_needs_migrate=0
-          # KEEP IN SYNC with fi_target_is_v14x_broken in bin/found-issues.
-          # The hook cannot source the binary (would re-trigger SessionStart),
-          # so the awk discriminators below are duplicated by necessity. Any
-          # change to v1.4.x detection logic must update both sites.
-          if [[ "$__fi_lang" == "node" ]]; then
-            if LC_ALL=C awk '
-                /^\/\/ === found-issues plugin segment ===/ { in_block = 1; next }
-                /^\/\/ === end found-issues plugin segment ===/ { in_block = 0; next }
-                in_block && /process\.env\.HOME/ { has_old = 1 }
-                in_block && /os\.homedir/ { has_new = 1 }
-                in_block && /function __fiSeg/ { has_new = 1 }
-                END { exit (has_old && !has_new ? 0 : 1) }
-              ' "$__fi_target" 2>/dev/null; then
-              __fi_needs_migrate=1
-            fi
-          elif [[ "$__fi_lang" == "python" ]]; then
-            if LC_ALL=C awk '
-                /^# === found-issues plugin segment ===/ { in_block = 1; next }
-                /^# === end found-issues plugin segment ===/ { in_block = 0; next }
-                in_block && /environ\.get\(.HOME./ { has_old = 1 }
-                in_block && /pathlib/ { has_new = 1 }
-                END { exit (has_old && !has_new ? 0 : 1) }
-              ' "$__fi_target" 2>/dev/null; then
-              __fi_needs_migrate=1
-            fi
-          fi
-          # v1.5.0–v1.5.5: marker block invokes `status --format=segment`
-          # without `--cwd`. KEEP IN SYNC with fi_target_is_v15x_broken in
-          # bin/found-issues (duplicated for the same no-sourcing reason).
-          if [[ "$__fi_needs_migrate" == "0" ]]; then
-            case "$__fi_lang" in
-              node)
-                __fi_seg_start='^\/\/ === found-issues plugin segment ==='
-                __fi_seg_end='^\/\/ === end found-issues plugin segment ==='
-                ;;
-              python|bash)
-                __fi_seg_start='^# === found-issues plugin segment ==='
-                __fi_seg_end='^# === end found-issues plugin segment ==='
-                ;;
-            esac
-            if LC_ALL=C awk -v s="$__fi_seg_start" -v e="$__fi_seg_end" '
-                $0 ~ s { in_block = 1; next }
-                $0 ~ e { in_block = 0; next }
-                in_block && /--format=segment/ { has_seg = 1 }
-                in_block && /--cwd/ { has_cwd = 1 }
-                END { exit (has_seg && !has_cwd ? 0 : 1) }
-              ' "$__fi_target" 2>/dev/null; then
-              __fi_needs_migrate=1
-            fi
-          fi
-          if [[ "$__fi_needs_migrate" == "1" ]]; then
-            # Use the already-resolved co-located binary path (set near the top
-            # of this file via BASH_SOURCE; avoids dirname "$0" fragility in CI).
-            __fi_migrate_bin="$FI_BIN"
-            if "$__fi_migrate_bin" install-statusline --target "$__fi_target" --apply >/dev/null 2>&1; then
-              printf 'found-issues: auto-migrated broken statusline shim (v1.4.x POSIX-only or v1.5.x --cwd-less) in %s (timestamped backup written; opt-out: FOUND_ISSUES_AUTO_MIGRATE=off)\n' "$__fi_target"
-            else
-              printf 'found-issues: statusline shim migration FAILED for %s — run `found-issues install-statusline --target %s --apply` manually.\n' "$__fi_target" "$__fi_target"
-            fi
-          fi
-        fi
-      fi
-    fi
-  fi
-fi
-fi
-# --- end broken custom-target marker migration ---
+fi_session_migrate_custom_statusline "$harness" "$FI_BIN"
 
 # Read input (cwd, session_id) — we mostly care about the cwd context
 input="$(cat 2>/dev/null || echo '{}')"
 
 # Locate this hook's lib via the attested CLI installation.
-cli_dir="$(dirname "$FI_BIN")"
 lib_dir="$FI_RUNTIME_ATTESTED_LIB_DIR"
 
 if [[ -f "$lib_dir/parse-entries.sh" ]]; then

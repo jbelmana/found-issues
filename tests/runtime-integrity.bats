@@ -40,15 +40,22 @@ teardown() { fi_teardown_tmp; }
   cp "$FI_BIN" "$runtime/bin/found-issues"
   chmod +x "$runtime/bin/found-issues"
   fi_write_runtime_manifest "$runtime"
-  sed '/lib\/detect-mode.sh/d' "$runtime/runtime-integrity.sha256" \
+  sed '/lib\/tombstone-policy.sh/d' "$runtime/runtime-integrity.sha256" \
     >"$runtime/runtime-integrity.sha256.tmp"
   mv "$runtime/runtime-integrity.sha256.tmp" "$runtime/runtime-integrity.sha256"
   source "$FI_LIB_DIR/runtime-safety.sh"
 
   ! fi_runtime_is_integrity_attested "$runtime/bin/found-issues"
   [ "$FI_RUNTIME_INTEGRITY_ERROR" = \
-    'manifest entry is missing or duplicated: lib/detect-mode.sh' ]
+    'manifest entry is missing or duplicated: lib/tombstone-policy.sh' ]
 
+  fi_write_runtime_manifest "$runtime"
+  printf '# post-seal policy tamper\n' >>"$runtime/lib/tombstone-policy.sh"
+  ! fi_runtime_is_integrity_attested "$runtime/bin/found-issues"
+  [ "$FI_RUNTIME_INTEGRITY_ERROR" = \
+    'digest mismatch: lib/tombstone-policy.sh' ]
+
+  cp "$FI_LIB_DIR/tombstone-policy.sh" "$runtime/lib/tombstone-policy.sh"
   fi_write_runtime_manifest "$runtime"
   printf '%064d  lib/unexpected.sh\n' 0 >>"$runtime/runtime-integrity.sha256"
   ! fi_runtime_is_integrity_attested "$runtime/bin/found-issues"

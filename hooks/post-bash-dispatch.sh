@@ -60,27 +60,19 @@ if [[ -n "${CLAUDE_PLUGIN_ROOT:-}" ]]; then
 fi
 FI_BIN=""
 if [[ -n "${FOUND_ISSUES_BIN:-}" ]]; then
-  fi_resolve_runtime_candidates FI_BIN "$FOUND_ISSUES_BIN" \
+  fi_attest_and_pin_runtime FI_BIN "$FOUND_ISSUES_BIN" \
     "$__fi_plugin_bin" "$__fi_colocated_bin" || exit 0
 else
-  fi_resolve_runtime_candidates FI_BIN \
+  fi_attest_and_pin_runtime FI_BIN \
     "$__fi_plugin_bin" "$__fi_colocated_bin" found-issues || exit 0
 fi
-fi_runtime_is_integrity_attested "$FI_BIN" || exit 0
 lib_dir="$FI_RUNTIME_ATTESTED_LIB_DIR"
 FOUND_ISSUES_LIB_DIR="$lib_dir"
 CLAUDE_PLUGIN_ROOT=""
 export FOUND_ISSUES_LIB_DIR CLAUDE_PLUGIN_ROOT
-[[ -f "$lib_dir/harness.sh" ]] && source "$lib_dir/harness.sh"
-
-# Fail-open: harness.sh may be missing (broken install, stripped plugin dir).
-# The routes below call fi_emit_post_context unconditionally, so without this
-# fallback a missing harness.sh would exit 127 with stderr noise — violating
-# this hook's own "Exit code: 0 always" contract. Plain-text output matches
-# legacy (pre-harness) Claude-only behavior.
-if ! declare -F fi_emit_post_context >/dev/null 2>&1; then
-  fi_emit_post_context() { printf '%s\n' "${1:-}"; }
-fi
+# Attestation requires this dependency before any route can mutate the ledger.
+# shellcheck source=../lib/harness.sh
+source "$lib_dir/harness.sh"
 
 # ============ legacy fallback prompts (FOUND_ISSUES_AUTO_ANNOTATE=off) =====
 # Moved verbatim from the retired post-pr-create.sh / post-git-commit.sh

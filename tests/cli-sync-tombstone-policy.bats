@@ -10,18 +10,25 @@ setup() {
 teardown() { fi_teardown_tmp; }
 
 @test "sync: critical missing paths require explicit closure" {
-  mkdir -p docs
+  mkdir -p src docs
+  touch src/removed.ts
+  git add src/removed.ts
+  git commit -q -m 'add critical deletion fixture'
+  git rm -q src/removed.ts
+  git commit -q -m 'delete critical fixture'
   cat >docs/found-issues.md <<'EOF'
 # found-issues
 
 - [open] [!] 2026-08-05 src/removed.ts:7 — critical defect still needs verification
+- [open] 2026-08-05 src/removed.ts:8 — symptom contains a literal [!] token only
 EOF
 
   fi_run sync
 
   [ "$status" -eq 0 ]
   grep -Fq -- '- [open] [!]' docs/found-issues.md
-  ! grep -Fq '(closure: tombstone)' docs/found-issues.md
+  grep -Fq -- '- [fixed] 2026-08-05 src/removed.ts:8' docs/found-issues.md
+  [ "$(grep -Fc '(closure: tombstone)' docs/found-issues.md)" -eq 1 ]
 }
 
 @test "sync: critical past-EOF paths require explicit closure" {

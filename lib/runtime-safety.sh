@@ -76,9 +76,15 @@ fi_runtime_is_integrity_attested() {
   for artifact in \
     bin/found-issues \
     lib/canonicalize.sh \
-    lib/parse-entries.sh \
+    lib/codex-rewrite.sh \
     lib/detect-mode.sh \
-    lib/runtime-safety.sh
+    lib/harness.sh \
+    lib/parse-entries.sh \
+    lib/rename-evidence.sh \
+    lib/runtime-safety.sh \
+    lib/statusline-migration.sh \
+    lib/tombstone-policy.sh \
+    lib/tombstone-repo-evidence.sh
   do
     expected_count=$((expected_count + 1))
     [[ -f "$root/$artifact" && ! -L "$root/$artifact" ]] \
@@ -99,4 +105,17 @@ fi_runtime_is_integrity_attested() {
   [[ "$manifest_count" -eq "$expected_count" ]] \
     || { fi_runtime_integrity_fail "manifest contains unexpected entries"; return 1; }
   FI_RUNTIME_ATTESTED_LIB_DIR="$root/lib"
+}
+
+# Resolve one candidate, attest its complete mutation runtime, and pin the
+# verified library root so inherited plugin overrides cannot redirect it.
+fi_attest_and_pin_runtime() {
+  local output_var="$1" __fi_attested_runtime_candidate=""
+  shift
+  fi_resolve_runtime_candidates __fi_attested_runtime_candidate "$@" || return 1
+  fi_runtime_is_integrity_attested "$__fi_attested_runtime_candidate" || return 1
+  printf -v "$output_var" '%s' "$__fi_attested_runtime_candidate"
+  FOUND_ISSUES_LIB_DIR="$FI_RUNTIME_ATTESTED_LIB_DIR"
+  CLAUDE_PLUGIN_ROOT=""
+  export FOUND_ISSUES_LIB_DIR CLAUDE_PLUGIN_ROOT
 }

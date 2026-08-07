@@ -29,16 +29,38 @@ EOF
 
   [ "$status" -eq 0 ]
   [ ! -e "$marker" ]
-  [[ "$output" == *'SessionStart sync skipped'* ]]
+  [[ "$output" == *'SessionStart skipped'* ]]
   grep -Fq -- '- [open] [!]' docs/found-issues.md
 }
 
-@test "session-start permits sync through the guarded runtime" {
+@test "session-start runs attested sync while preserving unsafe tombstones" {
+  mkdir -p src
+  touch src/confirmed-removed.ts
+  git add src/confirmed-removed.ts
+  git commit -q -m 'add session-start deletion fixture'
+  git rm -q src/confirmed-removed.ts
+  git commit -q -m 'delete session-start fixture'
+  cat >docs/found-issues.md <<'EOF'
+# found-issues
+
+- [open] [!] 2026-08-05 workflow/shared-worktree-branch-switch — lacks fix evidence
+- [open] [!] 2026-08-05 workflow/dispatch-authorization-escalation — lacks fix evidence
+- [open] 2026-08-05 LendMatrix-svc/scripts/audit-money-uniqueness.ts — DB probe outstanding
+- [open] 2026-08-06 bin/found-issues:4497 — parser defect remains upstream
+- [open] 2026-08-06 src/confirmed-removed.ts:1 — authoritative positive control
+EOF
+
   FOUND_ISSUES_BIN="$FI_BIN" run bash "$HOOK" </dev/null
 
   [ "$status" -eq 0 ]
-  [[ "$output" != *'SessionStart sync skipped'* ]]
-  grep -Fq -- '- [open] [!]' docs/found-issues.md
+  [[ "$output" != *'SessionStart skipped'* ]]
+  [ "$(grep -c '^- \[open\]' docs/found-issues.md)" -eq 4 ]
+  grep -F -- 'workflow/shared-worktree-branch-switch' docs/found-issues.md | grep -Fq -- '- [open] [!]'
+  grep -F -- 'workflow/dispatch-authorization-escalation' docs/found-issues.md | grep -Fq -- '- [open] [!]'
+  grep -F -- 'LendMatrix-svc/scripts/audit-money-uniqueness.ts' docs/found-issues.md | grep -Fq -- '- [open]'
+  grep -F -- 'bin/found-issues:4497' docs/found-issues.md | grep -Fq -- '- [open]'
+  grep -Fq -- '- [fixed] 2026-08-06 src/confirmed-removed.ts:1' docs/found-issues.md
+  grep -Fq '(closure: tombstone)' docs/found-issues.md
 }
 
 @test "session-start rejects marker-preserving runtime corruption" {
@@ -73,6 +95,6 @@ EOF
 
   [ "$status" -eq 0 ]
   [ ! -e "$marker" ]
-  [[ "$output" != *'SessionStart sync skipped'* ]]
+  [[ "$output" != *'SessionStart skipped'* ]]
   grep -Fq -- '- [open] [!]' docs/found-issues.md
 }

@@ -5,53 +5,12 @@
 # only judgment-needed candidates) and gh pr merge|close|reopen (background
 # sync, unchanged from the retired post-pr-state.sh).
 #
-# This file also ports every assertion from the retired
-# tests/post-pr-state.bats (prefixed "post-pr-state:" below) so the
-# merge/close/reopen route keeps full coverage under the new dispatcher.
-
 load 'helpers'
 load 'runtime-helpers'
+load 'post-bash-dispatch-helpers'
 
-HOOK="$TEST_REPO_ROOT/hooks/post-bash-dispatch.sh"
-
-setup() {
-  fi_setup_tmp
-  fi_init_git
-  fi_init_github_repo "org/repo"
-  fi_use_gh_shim
-  export GH_MOCK_REPO_VIEW='{"nameWithOwner":"org/repo"}'
-  export FOUND_ISSUES_BIN="$FI_BIN"
-  export CLAUDE_CODE_ENTRYPOINT=cli
-}
-
-teardown() { fi_teardown_tmp; }
-
-# Build a synthetic PostToolUse(Bash) payload.
-#
-# NOTE ON A DESIGN-DOC BUG: the design doc sketches this as
-# `run bash -c "$(payload ...) | '$HOOK'"`. That does NOT work — jq's
-# default output is pretty-printed (multi-line), so once the command
-# substitution splices it into the `bash -c "..."` string, bash parses the
-# JSON's own tokens (`tool_name:`, `{`, ...) as shell script text instead of
-# piping it to the hook as stdin data; the hook then reads empty stdin and
-# every test would pass vacuously. Fixed here by calling the builder as a
-# real shell function and piping its output directly (`payload | "$HOOK"`),
-# with `-c` for compact single-line JSON (irrelevant to the bug but tidier
-# to eyeball on failure).
-payload() { # $1=command $2=stdout
-  jq -nc --arg c "$1" --arg s "$2" \
-    '{tool_name:"Bash", tool_input:{command:$c}, tool_response:{stdout:$s, exit_code:"0"}}'
-}
-
-run_hook() { # $1=command $2=stdout(optional)
-  payload "$1" "${2:-}" | "$HOOK"
-}
-
-# For payloads that don't fit the Bash-only shape above (e.g. a non-Bash
-# tool_name), pipe raw JSON straight through.
-run_hook_raw() { # $1=raw json
-  printf '%s' "$1" | "$HOOK"
-}
+setup() { fi_post_dispatch_setup; }
+teardown() { fi_post_dispatch_teardown; }
 
 @test "pr create: line-matched entry auto-annotates, one-line report" {
   fi_run log "src/foo.py:42 — null check"
@@ -173,23 +132,21 @@ run_hook_raw() { # $1=raw json
   grep -q 'src/foo.py:2 .*(commit:' "$snap"
 }
 
-@test "missing harness lib: hook exits 0 and still emits plain text" {
-  # Fail-open regression test: harness.sh (and thus fi_emit_post_context)
-  # is missing from the resolved lib dir, but the default auto-annotate
-  # path still needs canonicalize.sh/detect-mode.sh/parse-entries.sh (which
-  # bin/found-issues sources for itself) — so this copies the real lib dir
-  # minus harness.sh, rather than pointing at a truly empty directory,
-  # which would also break the found-issues binary the hook shells out to.
+@test "missing attested harness fails open before route mutation" {
   fi_run log "src/foo.py:99 — wrong cast"
   export GH_MOCK_PR_VIEW=$'7\tsrc/foo.py'
   export GH_MOCK_PR_DIFF='diff --git a/src/foo.py b/src/foo.py\n--- a/src/foo.py\n+++ b/src/foo.py\n@@ -40,6 +40,7 @@\n ctx40\n ctx41\n-old42\n+new42\n+added\n ctx43\n ctx44\n ctx45'
-  local libcopy="$TMP/lib-no-harness"
-  mkdir -p "$libcopy"
-  cp "$FI_LIB_DIR/canonicalize.sh" "$FI_LIB_DIR/detect-mode.sh" "$FI_LIB_DIR/parse-entries.sh" "$libcopy"/
-  export FOUND_ISSUES_LIB_DIR="$libcopy"
+  local runtime="$TMP/runtime-no-harness"
+  fi_stage_runtime_libs "$runtime"
+  cp "$FI_BIN" "$runtime/bin/found-issues"
+  chmod +x "$runtime/bin/found-issues"
+  fi_write_runtime_manifest "$runtime"
+  rm "$runtime/lib/harness.sh"
+  export FOUND_ISSUES_BIN="$runtime/bin/found-issues"
   run run_hook 'gh pr create' 'https://github.com/org/repo/pull/7'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"found-issues annotate-pr 7 --pick"* ]]
+  [ -z "$output" ]
+  ! grep -q '(PR:' docs/found-issues.md
 }
 
 @test "unrelated bash command: silent exit 0" {
@@ -219,110 +176,4 @@ run_hook_raw() { # $1=raw json
   # additionalContext nests under hookSpecificOutput with hookEventName.
   printf '%s' "$output" | jq -e '.hookSpecificOutput.additionalContext' >/dev/null
   [ "$(printf '%s' "$output" | jq -r '.hookSpecificOutput.hookEventName')" = "PostToolUse" ]
-}
-
-# --- ported from the retired tests/post-pr-state.bats ---
-
-@test "post-pr-state: fires sync on 'gh pr merge'" {
-  marker="$TMP/sync-marker"
-  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
-  run run_hook 'gh pr merge 42 --squash' ''
-  [ "$status" -eq 0 ]
-  for i in 1 2 3 4 5; do [ -f "$marker" ] && break; sleep 1; done
-  [ -f "$marker" ]
-}
-
-@test "post-pr-state: fires sync on 'gh pr close'" {
-  marker="$TMP/sync-marker"
-  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
-  run run_hook 'gh pr close 7' ''
-  [ "$status" -eq 0 ]
-  for i in 1 2 3 4 5; do [ -f "$marker" ] && break; sleep 1; done
-  [ -f "$marker" ]
-}
-
-@test "post-pr-state: fires sync on 'gh pr reopen'" {
-  marker="$TMP/sync-marker"
-  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
-  run run_hook 'gh pr reopen 7' ''
-  [ "$status" -eq 0 ]
-  for i in 1 2 3 4 5; do [ -f "$marker" ] && break; sleep 1; done
-  [ -f "$marker" ]
-}
-
-@test "post-pr-state: fires sync when 'gh pr merge' appears after '&&'" {
-  marker="$TMP/sync-marker"
-  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
-  run run_hook 'git push && gh pr merge --auto' ''
-  [ "$status" -eq 0 ]
-  for i in 1 2 3 4 5; do [ -f "$marker" ] && break; sleep 1; done
-  [ -f "$marker" ]
-}
-
-@test "post-pr-state: does NOT fire on 'gh pr create'" {
-  # gh pr create is the annotate route's territory; the merge/close/reopen
-  # route should ignore it so we don't double-spawn sync.
-  marker="$TMP/sync-marker"
-  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
-  run run_hook 'gh pr create --title foo' ''
-  [ "$status" -eq 0 ]
-  [ ! -e "$marker" ]
-}
-
-@test "post-pr-state: does NOT fire on unrelated Bash" {
-  marker="$TMP/sync-marker"
-  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
-  run run_hook 'ls -la' ''
-  [ "$status" -eq 0 ]
-  [ ! -e "$marker" ]
-}
-
-@test "post-pr-state: does NOT fire on 'git push'" {
-  marker="$TMP/sync-marker"
-  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
-  run run_hook 'git push origin main' ''
-  [ "$status" -eq 0 ]
-  [ ! -e "$marker" ]
-}
-
-@test "post-pr-state: substring match avoids false positives ('mergeable' in another arg)" {
-  marker="$TMP/sync-marker"
-  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
-  run run_hook "echo 'mergeable status'" ''
-  [ "$status" -eq 0 ]
-  [ ! -e "$marker" ]
-}
-
-@test "post-pr-state: respects FOUND_ISSUES_POST_PR_STATE=off" {
-  marker="$TMP/sync-marker"
-  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
-  export FOUND_ISSUES_POST_PR_STATE=off
-  run run_hook 'gh pr merge 42' ''
-  [ "$status" -eq 0 ]
-  [ ! -e "$marker" ]
-}
-
-@test "post-pr-state: ignores non-Bash tool events" {
-  marker="$TMP/sync-marker"
-  export FOUND_ISSUES_AUTOSYNC_CMD="touch '$marker'"
-  run run_hook_raw '{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"foo"}}'
-  [ "$status" -eq 0 ]
-  [ ! -e "$marker" ]
-}
-
-@test "post-pr-state: default dispatch survives a CLI path containing a space" {
-  marker="$TMP/sync-marker"
-  runtime="$TMP/spaced dir/runtime"
-  fi_stage_runtime_libs "$runtime"
-  cat > "$runtime/bin/found-issues" <<MOCK
-#!/usr/bin/env bash
-[[ "\$1" == "sync" ]] && touch "$marker"
-MOCK
-  chmod +x "$runtime/bin/found-issues"
-  fi_write_runtime_manifest "$runtime"
-  export FOUND_ISSUES_BIN="$runtime/bin/found-issues"
-  run run_hook 'gh pr merge 12 --squash' ''
-  [ "$status" -eq 0 ]
-  for i in 1 2 3 4 5; do [ -f "$marker" ] && break; sleep 1; done
-  [ -f "$marker" ]
 }

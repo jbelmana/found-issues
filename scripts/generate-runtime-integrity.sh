@@ -31,9 +31,15 @@ sha256_file() {
 for artifact in \
   bin/found-issues \
   lib/canonicalize.sh \
-  lib/parse-entries.sh \
+  lib/codex-rewrite.sh \
   lib/detect-mode.sh \
-  lib/runtime-safety.sh
+  lib/harness.sh \
+  lib/parse-entries.sh \
+  lib/rename-evidence.sh \
+  lib/runtime-safety.sh \
+  lib/statusline-migration.sh \
+  lib/tombstone-policy.sh \
+  lib/tombstone-repo-evidence.sh
 do
   [[ -f "$repo_root/$artifact" && ! -L "$repo_root/$artifact" ]] || {
     printf 'Missing regular release artifact: %s\n' "$artifact" >&2

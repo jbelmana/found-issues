@@ -4,7 +4,18 @@
 fi_stage_runtime_libs() {
   local root="$1" artifact
   mkdir -p "$root/bin" "$root/lib"
-  for artifact in canonicalize parse-entries detect-mode runtime-safety; do
+  for artifact in \
+    canonicalize \
+    codex-rewrite \
+    detect-mode \
+    harness \
+    parse-entries \
+    rename-evidence \
+    runtime-safety \
+    statusline-migration \
+    tombstone-policy \
+    tombstone-repo-evidence
+  do
     cp "$FI_LIB_DIR/$artifact.sh" "$root/lib/$artifact.sh"
   done
 }
@@ -25,9 +36,15 @@ fi_write_runtime_manifest() {
   for artifact in \
     bin/found-issues \
     lib/canonicalize.sh \
-    lib/parse-entries.sh \
+    lib/codex-rewrite.sh \
     lib/detect-mode.sh \
-    lib/runtime-safety.sh
+    lib/harness.sh \
+    lib/parse-entries.sh \
+    lib/rename-evidence.sh \
+    lib/runtime-safety.sh \
+    lib/statusline-migration.sh \
+    lib/tombstone-policy.sh \
+    lib/tombstone-repo-evidence.sh
   do
     printf '%s  %s\n' "$(fi_test_sha256 "$root/$artifact")" "$artifact" \
       >>"$root/runtime-integrity.sha256"
